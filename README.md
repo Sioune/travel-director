@@ -1,5 +1,7 @@
 # 旅忆导演 · Travel Director
 
+[GitHub 仓库](https://github.com/Sioune/travel-director) · [方法论对齐](docs/starnext-alignment.md) · [差距清单](docs/gap-closure.md)
+
 把一趟旅行的照片与视频，自动剪成一部看得懂、改得动的旅行影片。
 
 这是「旅忆导演 PRD」的可运行网页原型：深色视频工作台、双版本 AI 剪辑方案、片段级编辑、Canvas 实时预览、真实 ffmpeg 渲染、下载与公开分享链接。
