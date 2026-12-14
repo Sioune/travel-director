@@ -52,3 +52,7 @@ tools/shot-*.cjs
 tools/shots.mjs
 __pycache__/
 *.pyc
+
+# 部署：证书/私钥（deploy/certs/，沿用证书商原文件名）与本地排练自签证书永不入仓
+deploy/certs/
+deploy/local/certs/

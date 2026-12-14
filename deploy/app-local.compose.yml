@@ -1,0 +1,66 @@
+# 旅忆导演 - 本地容器排练（非服务器部署物）：在本机用 Docker 起与线上同构的环境——
+# 应用生产镜像 ＋ 共享 nginx 同款镜像与同一份站点配置（证书用自签），不依赖共享 PostgreSQL（应用不用数据库）。
+# 由 deploy/local.sh 驱动（deploy/local.sh up / logs / smoke / down），不直接调用。
+name: travel-director-local
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/app.Dockerfile
+      args:
+        APT_MIRROR: ${APT_MIRROR:-}
+        HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+    image: travel-director:local
+    # 与生产容器同名：nginx 站点配置（deploy/nginx/travel-director.conf）里的上游名才对得上，conf 可以原样使用
+    container_name: travel-director
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8787
+      - STORY_LLM_BASE_URL=${STORY_LLM_BASE_URL:-}
+      - STORY_LLM_API_KEY=${STORY_LLM_API_KEY:-}
+      - STORY_LLM_MODEL=${STORY_LLM_MODEL:-}
+      - ASR_BASE_URL=${ASR_BASE_URL:-}
+      - ASR_API_KEY=${ASR_API_KEY:-}
+      - ASR_MODEL=${ASR_MODEL:-whisper-1}
+    volumes:
+      - app-data:/app/data
+      - music-uploads:/app/public/media/music/uploads
+      - fonts:/app/public/media/fonts
+      - covers:/app/public/media/covers
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  nginx:
+    image: nginx:1.30.6-alpine
+    container_name: travel-director-local-nginx
+    volumes:
+      - ./local/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/travel-director.conf:/etc/nginx/conf.d/travel-director.conf:ro
+      - ./local/certs:/etc/nginx/certs/travel-director:ro
+    ports:
+      # 只绑回环；宿主机 80/443 被占时可改：LOCAL_HTTPS_PORT=9443 LOCAL_HTTP_PORT=9043 deploy/local.sh up
+      - "127.0.0.1:${LOCAL_HTTPS_PORT:-8443}:443"
+      - "127.0.0.1:${LOCAL_HTTP_PORT:-8043}:80"
+    depends_on:
+      - app
+
+volumes:
+  app-data:
+    name: travel-director-local-data
+  music-uploads:
+    name: travel-director-local-music-uploads
+  fonts:
+    name: travel-director-local-fonts
+  covers:
+    name: travel-director-local-covers

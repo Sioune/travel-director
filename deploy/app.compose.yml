@@ -1,0 +1,59 @@
+# 旅忆导演 - 生产编排（对齐 aiplatform / SiounexPP 的部署单元布局）
+# 服务器应用根执行：docker compose -f deploy/app.compose.yml up -d --build
+# （环境值经 env_file ../.env.production 注入——路径相对本 compose 文件解析）
+# 应用容器只接入共享 webnet，不映射宿主端口；对外服务由共享 nginx（semgravio-nginx）反代。
+# 持久化：应用用 data/db.json 与本地文件存数据（不使用共享 PostgreSQL），
+# 运行时数据放独立命名卷，重建镜像/容器不丢项目、上传素材、成片与自定义音乐/字体。
+name: travel-director
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/app.Dockerfile
+      args:
+        APT_MIRROR: ${APT_MIRROR:-}
+        HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+    image: travel-director:latest
+    container_name: travel-director
+    # NODE_ENV=production 已固化在镜像里（deploy/app.Dockerfile）。
+    # STORY_LLM_* / ASR_* 等可选环境值由 env_file 注入，模板与说明见 deploy/env.app.example。
+    env_file:
+      - ../.env.production
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8787
+    volumes:
+      - app-data:/app/data
+      - music-uploads:/app/public/media/music/uploads
+      - fonts:/app/public/media/fonts
+      - covers:/app/public/media/covers
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - webnet
+
+networks:
+  webnet:
+    external: true
+
+volumes:
+  app-data:
+    name: travel-director-data
+  music-uploads:
+    name: travel-director-music-uploads
+  fonts:
+    name: travel-director-fonts
+  covers:
+    name: travel-director-covers

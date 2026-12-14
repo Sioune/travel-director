@@ -22,6 +22,7 @@ const DIST = path.join(ROOT, 'dist');
 const DB_PATH = path.join(DATA, 'db.json');
 const CHUNK = 8 * 1024 * 1024;
 const PORT = Number(process.env.PORT || 8787);
+const HOST = process.env.HOST || '127.0.0.1';
 
 fs.mkdirSync(path.join(DATA, 'uploads', 'tmp'), { recursive: true });
 fs.mkdirSync(path.join(DATA, 'renders'), { recursive: true });
@@ -1042,7 +1043,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Travel Director server: http://127.0.0.1:${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`Travel Director server: http://${HOST}:${PORT}`);
   console.log(`data dir: ${DATA}`);
 });
