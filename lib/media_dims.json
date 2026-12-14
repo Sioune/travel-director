@@ -1,0 +1,250 @@
+{
+ "k01": {
+  "width": 2200,
+  "height": 1453,
+  "bytes": 1250623
+ },
+ "k02": {
+  "width": 2200,
+  "height": 1650,
+  "bytes": 758947
+ },
+ "k03": {
+  "width": 2200,
+  "height": 1627,
+  "bytes": 1003297
+ },
+ "k04": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 972617
+ },
+ "k05": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 1272194
+ },
+ "k06": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 710095
+ },
+ "k07": {
+  "width": 2200,
+  "height": 1555,
+  "bytes": 584153
+ },
+ "k09": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 924070
+ },
+ "k16": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 556834
+ },
+ "k17": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 858461
+ },
+ "k18": {
+  "width": 1920,
+  "height": 2560,
+  "bytes": 565023
+ },
+ "k19": {
+  "width": 2200,
+  "height": 1238,
+  "bytes": 538780
+ },
+ "k21": {
+  "width": 2200,
+  "height": 1473,
+  "bytes": 746094
+ },
+ "k22": {
+  "width": 2200,
+  "height": 1652,
+  "bytes": 999766
+ },
+ "k23": {
+  "width": 2200,
+  "height": 1459,
+  "bytes": 828867
+ },
+ "k24": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 1681100
+ },
+ "k25": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 1353513
+ },
+ "k26": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 1330086
+ },
+ "k27": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 1250901
+ },
+ "k28": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 1232542
+ },
+ "k29": {
+  "width": 2200,
+  "height": 1468,
+  "bytes": 711070
+ },
+ "k30": {
+  "width": 2200,
+  "height": 1463,
+  "bytes": 824711
+ },
+ "k32": {
+  "width": 3840,
+  "height": 5760,
+  "bytes": 5782697
+ },
+ "k33": {
+  "width": 2200,
+  "height": 1459,
+  "bytes": 1212029
+ },
+ "k34": {
+  "width": 3840,
+  "height": 2546,
+  "bytes": 2637506
+ },
+ "k35": {
+  "width": 2200,
+  "height": 1650,
+  "bytes": 1095642
+ },
+ "k36": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 1264767
+ },
+ "k37": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 858547
+ },
+ "k38": {
+  "width": 2200,
+  "height": 1573,
+  "bytes": 874821
+ },
+ "k39": {
+  "width": 2200,
+  "height": 1650,
+  "bytes": 1018799
+ },
+ "k40": {
+  "width": 1920,
+  "height": 2565,
+  "bytes": 761584
+ },
+ "k41": {
+  "width": 3840,
+  "height": 2880,
+  "bytes": 2865859
+ },
+ "d01": {
+  "width": 2200,
+  "height": 1650,
+  "bytes": 581971
+ },
+ "d02": {
+  "width": 2200,
+  "height": 1650,
+  "bytes": 638697
+ },
+ "d03": {
+  "width": 2200,
+  "height": 1650,
+  "bytes": 730006
+ },
+ "d05": {
+  "width": 2200,
+  "height": 1468,
+  "bytes": 1048616
+ },
+ "d06": {
+  "width": 2200,
+  "height": 1468,
+  "bytes": 988698
+ },
+ "d08": {
+  "width": 2200,
+  "height": 1238,
+  "bytes": 768550
+ },
+ "d09": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 1664880
+ },
+ "d10": {
+  "width": 2200,
+  "height": 1472,
+  "bytes": 766953
+ },
+ "d11": {
+  "width": 2200,
+  "height": 1650,
+  "bytes": 819677
+ },
+ "d12": {
+  "width": 2200,
+  "height": 1478,
+  "bytes": 370088
+ },
+ "h01": {
+  "width": 2200,
+  "height": 1238,
+  "bytes": 418066
+ },
+ "h02": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 1035648
+ },
+ "h03": {
+  "width": 1920,
+  "height": 1440,
+  "bytes": 774254
+ },
+ "h05": {
+  "width": 2200,
+  "height": 1467,
+  "bytes": 1151930
+ },
+ "kv1": {
+  "bytes": 3695476
+ },
+ "kv2": {
+  "bytes": 6250361
+ },
+ "kv3": {
+  "bytes": 5998414
+ },
+ "kv4": {
+  "bytes": 15300882
+ },
+ "kv5": {
+  "bytes": 2389246
+ },
+ "dv1": {
+  "bytes": 1473005
+ }
+}

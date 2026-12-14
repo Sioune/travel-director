@@ -1,0 +1,11 @@
+# Python media-analysis dependencies
+# Optional: the app falls back to ffmpeg-only heuristics if these are unavailable.
+numpy>=2.0
+Pillow>=10.0
+opencv-python>=4.9
+onnxruntime>=1.17
+tokenizers>=0.20
+
+# Optional: BPM / beat detection for uploaded music
+librosa>=0.10
+soundfile>=0.12

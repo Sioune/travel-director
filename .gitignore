@@ -1,0 +1,54 @@
+# Runtime data
+data/db.json
+data/db.seed-backup.json
+data/db.*.json
+data/geocode-cache.json
+data/uploads/
+data/renders/
+data/models/
+data/pdf_pages/
+data/StarNext_*.txt
+public/media/music/uploads/
+public/media/fonts/
+*.log
+
+# Builds and dependencies
+node_modules/
+dist/
+.vite/
+.DS_Store
+Thumbs.db
+
+# Local screenshots / test artifacts
+shots/
+tools/test_*.mjs
+tools/test_*.cjs
+tools/mock_*.cjs
+tools/test_*.py
+
+# Local environment
+.env
+.env.*
+!.env.example
+
+# Development-only tools
+tools/test-*.cjs
+tools/shots*.cjs
+tools/final-*.cjs
+tools/check_mods.py
+tools/contact_sheet.py
+tools/fix_encoding.py
+tools/list_kyoto.py
+tools/make_credits.cjs
+tools/make_gps_test.py
+tools/probe_clip.py
+tools/sheet_selected.py
+tools/shortpath.py
+tools/thumbs_retry.py
+tools/download_*.py
+tools/fetch_*.py
+tools/raw/
+tools/shot-*.cjs
+tools/shots.mjs
+__pycache__/
+*.pyc
