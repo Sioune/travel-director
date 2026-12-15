@@ -4,9 +4,10 @@ import { Clapperboard, LayoutGrid, Music2, Plus, ChevronRight, Film, Sparkles, X
 import { api } from './lib/api';
 import Projects from './views/Projects';
 import Workbench from './views/Workbench';
+import { AuthScreen, ByokModal } from './components/Auth';
 import './styles.css';
 
-function AppHeader({ route, project, data, onNavigate, onTemplates, onMusic, onRenders, onNew, renderCount, saveState }) {
+function AppHeader({ route, project, data, onNavigate, onTemplates, onMusic, onRenders, onNew, onSettings, renderCount, saveState }) {
   const isProject = route.startsWith('/project/');
   return (
     <header className={`app-header ${isProject ? 'compact' : ''}`}>
@@ -44,7 +45,7 @@ function AppHeader({ route, project, data, onNavigate, onTemplates, onMusic, onR
           <div className="header-spacer" />
           <div className="header-note"><Sparkles size={13} /> AI 编排 · 片段级编辑</div>
           <button className="btn ghost small" onClick={onNew}><Plus size={15} /> 新建旅行</button>
-          <div className="avatar" title={data?.user?.name || '林一'}>{data?.user?.initials || 'LY'}</div>
+          <button className="avatar avatar-btn" title={`${data?.user?.name || '账号'} · 账号与 BYOK`} onClick={onSettings}>{data?.user?.initials || 'U'}</button>
         </>
       )}
     </header>
@@ -78,6 +79,9 @@ function Loading() {
 function App() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState(null);
+  const [bootstrap, setBootstrap] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [route, setRoute] = useState(window.location.pathname);
   const [toasts, setToasts] = useState([]);
   const [saveState, setSaveState] = useState('saved');
@@ -94,9 +98,14 @@ function App() {
   }, []);
 
   const refresh = useCallback(async () => {
-    const next = await api('/api/state');
-    setData(next);
-    return next;
+    try {
+      const next = await api('/api/state');
+      setData(next);
+      return next;
+    } catch (e) {
+      if (e.status === 401) { setUser(null); setData(null); return null; }
+      throw e;
+    }
   }, []);
 
   useEffect(() => {
@@ -110,13 +119,32 @@ function App() {
   }, [data?.fonts]);
 
   useEffect(() => {
-    refresh().catch((e) => notify(e.message, 'error')).finally(() => setLoading(false));
+    let cancelled = false;
+    (async () => {
+      try {
+        const me = await api('/api/auth/me');
+        if (cancelled) return;
+        setBootstrap(!!me.bootstrap);
+        if (me.user) {
+          setUser(me.user);
+          await refresh();
+        }
+      } catch (e) { notify(e.message, 'error'); }
+      finally { if (!cancelled) setLoading(false); }
+    })();
+    return () => { cancelled = true; };
   }, [refresh, notify]);
 
   useEffect(() => {
     const onPop = () => setRoute(window.location.pathname);
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  useEffect(() => {
+    const onUnauthorized = () => { setUser(null); setData(null); setSettingsOpen(false); };
+    window.addEventListener('td:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('td:unauthorized', onUnauthorized);
   }, []);
 
   const navigate = useCallback((path) => {
@@ -135,6 +163,7 @@ function App() {
   }, []);
 
   if (loading) return <Loading />;
+  if (!user) return <AuthScreen bootstrap={bootstrap} onAuth={async (u) => { setUser(u); await refresh(); }} />;
   if (!data) return <div className="app-error">无法连接到旅忆导演服务，请确认本地服务已启动。</div>;
 
   const project = route.startsWith('/project/') ? data.projects.find((p) => p.id === route.split('/')[2]) : null;
@@ -151,6 +180,7 @@ function App() {
         onMusic={() => setMusicDrawer(true)}
         onRenders={() => setRendersOpen(true)}
         onNew={() => setNewOpen(true)}
+        onSettings={() => setSettingsOpen(true)}
         renderCount={renderCount}
         saveState={saveState}
       />
@@ -195,6 +225,16 @@ function App() {
         </div>
       )}
       <Toasts items={toasts} dismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
+      <ByokModal
+        open={settingsOpen}
+        user={data.user}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={async () => { await refresh(); }}
+        onLogout={async () => {
+          await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+          setSettingsOpen(false); setUser(null); setData(null);
+        }}
+      />
     </div>
   );
 }

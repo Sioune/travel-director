@@ -13,6 +13,8 @@ import { reviewPlan } from './lib/review.mjs';
 import { inspectMedia, makeThumbs, ffprobe, run, runWithStderr, analyzeMusic, transcribeMedia, gpsKey } from './lib/media.mjs';
 import { runRender } from './lib/render.mjs';
 import { STYLES, TRANSITIONS } from './lib/content.mjs';
+import { hashPassword, verifyPassword, publicUser, newSessionToken, sessionHash, SESSION_TTL_MS } from './lib/auth.mjs';
+import { encryptSecret, decryptSecret, keyHint } from './lib/secrets.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = HERE;
@@ -23,6 +25,7 @@ const DB_PATH = path.join(DATA, 'db.json');
 const CHUNK = 8 * 1024 * 1024;
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
+const SESSION_COOKIE = 'td_session';
 
 fs.mkdirSync(path.join(DATA, 'uploads', 'tmp'), { recursive: true });
 fs.mkdirSync(path.join(DATA, 'renders'), { recursive: true });
@@ -40,6 +43,17 @@ function loadDb() {
 let db = loadDb();
 if (!db.uploads) db.uploads = [];
 if (!db.fonts) db.fonts = [];
+if (!db.users) db.users = [];
+if (!db.sessions) db.sessions = [];
+db.sessions = db.sessions.filter((s) => s.expiresAt && Date.parse(s.expiresAt) > Date.now());
+function assignOrphans(userId) {
+  if (!userId) return;
+  for (const p of db.projects) if (!p.ownerId) p.ownerId = userId;
+  for (const m of db.music || []) if (m.uploaded && !m.ownerId) m.ownerId = userId;
+  for (const f of db.fonts || []) if (!f.ownerId) f.ownerId = userId;
+  for (const u of db.uploads || []) if (!u.ownerId) u.ownerId = userId;
+}
+if (db.users.length) assignOrphans(db.users[0].id);
 // Published source bundles do not ship rendered MP4s; hide stale render cards.
 for (const p of db.projects) {
   p.renders = (p.renders || []).filter((r) => fs.existsSync(path.join(DATA, String(r.file || '').replace(/^\/+/, ''))));
@@ -73,6 +87,48 @@ function fail(res, code, message, extra = {}) {
   json(res, code, { error: message, ...extra });
 }
 
+function parseCookies(req) {
+  const out = {};
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+function authUser(req) {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  if (!token) return null;
+  const hash = sessionHash(token);
+  const session = db.sessions.find((s) => s.hash === hash && Date.parse(s.expiresAt) > Date.now());
+  if (!session) return null;
+  return db.users.find((u) => u.id === session.userId) || null;
+}
+
+function setSessionCookie(res, token) {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`);
+}
+
+function clearSessionCookie(res) {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`);
+}
+
+function createSession(res, userId) {
+  const token = newSessionToken();
+  db.sessions.push({ hash: sessionHash(token), userId, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString() });
+  db.sessions = db.sessions.slice(-1000);
+  setSessionCookie(res, token);
+}
+
+function llmConfigFor(user) {
+  const s = user?.byok?.llm || {};
+  return { baseUrl: s.baseUrl || '', apiKey: decryptSecret(s.keyEnc), model: s.model || '' };
+}
+function asrConfigFor(user) {
+  const s = user?.byok?.asr || {};
+  return { baseUrl: s.baseUrl || '', apiKey: decryptSecret(s.keyEnc), model: s.model || '' };
+}
+
 function readBody(req, limit = 2 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -93,13 +149,17 @@ async function readJson(req, limit) {
   return JSON.parse(buf.toString('utf8'));
 }
 
-function findProject(id) {
+function findProject(id, ownerId) {
+  return db.projects.find((p) => p.id === id && p.ownerId === ownerId);
+}
+
+function findProjectAny(id) {
   return db.projects.find((p) => p.id === id);
 }
 
-function findAllRenders() {
+function findAllRenders(ownerId) {
   const out = [];
-  for (const p of db.projects) for (const r of p.renders || []) out.push({ project: p, render: r });
+  for (const p of db.projects) if (!ownerId || p.ownerId === ownerId) for (const r of p.renders || []) out.push({ project: p, render: r });
   return out;
 }
 
@@ -143,14 +203,15 @@ function normProject(p) {
   };
 }
 
-function state() {
+function state(user) {
+  const uid = user.id;
   return {
-    user: db.user,
+    user: publicUser(user),
     styles: STYLES,
     transitions: TRANSITIONS,
-    music: db.music,
-    fonts: db.fonts || [],
-    projects: db.projects.map(normProject),
+    music: (db.music || []).filter((m) => !m.ownerId || m.ownerId === uid),
+    fonts: (db.fonts || []).filter((f) => !f.ownerId || f.ownerId === uid),
+    projects: db.projects.filter((p) => p.ownerId === uid).map(normProject),
     updatedAt: db.updatedAt,
   };
 }
@@ -250,12 +311,13 @@ function startQueue() {
 }
 
 async function runJob(job) {
-  const p = findProject(job.projectId);
+  const p = findProjectAny(job.projectId);
   if (!p) return;
   const plan = job.planSnapshot;
   const mediaMap = Object.fromEntries(p.media.map((m) => [m.id, m]));
-  const musicMap = Object.fromEntries(db.music.map((m) => [m.id, m]));
-  const outRel = `/renders/${p.id}/${job.id}-${plan.ratio.replace(':', '')}.mp4`;
+  const musicMap = Object.fromEntries(db.music.filter((m) => !m.ownerId || m.ownerId === p.ownerId).map((m) => [m.id, m]));
+  const ownerSeg = p.ownerId || '_legacy';
+  const outRel = `/renders/${ownerSeg}/${p.id}/${job.id}-${plan.ratio.replace(':', '')}.mp4`;
   const outAbs = path.join(DATA, outRel);
   fs.mkdirSync(path.dirname(outAbs), { recursive: true });
   job.status = 'rendering';
@@ -283,7 +345,7 @@ async function runJob(job) {
     const probe = await ffprobe(outAbs);
     const duration = Number(probe.format?.duration || plan.totalDuration);
     const qc = await qcRender(outAbs, plan);
-    const posterRel = `/renders/${p.id}/${job.id}-poster.jpg`;
+    const posterRel = `/renders/${ownerSeg}/${p.id}/${job.id}-poster.jpg`;
     try {
       await run('ffmpeg', ['-y', '-v', 'error', '-ss', '1.2', '-i', outAbs, '-frames:v', '1', '-vf', 'scale=800:-2', '-q:v', '3', path.join(DATA, posterRel)]);
     } catch {}
@@ -410,8 +472,8 @@ function safeJoin(base, rel) {
 
 function shareHtml(p, r, token, origin) {
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const video = `${origin}${r.file}`;
-  const poster = `${origin}${r.poster || ''}`;
+  const video = `${origin}/share-media/${token}`;
+  const poster = `${origin}/share-media/${token}/poster`;
   let bytes = r.bytes || 0;
   try { bytes = bytes || fs.statSync(path.join(DATA, r.file.replace(/^\/renders\//, 'renders/'))).size; } catch {}
   return `<!doctype html>
@@ -500,8 +562,98 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (pathname.startsWith('/api/')) {
-      if (method === 'GET' && pathname === '/api/state') return json(res, 200, state());
       if (method === 'GET' && pathname === '/api/health') return json(res, 200, { ok: true, at: new Date().toISOString() });
+
+      if (method === 'GET' && pathname === '/api/auth/me') {
+        const u = authUser(req);
+        return json(res, 200, { user: u ? publicUser(u) : null, bootstrap: db.users.length === 0 });
+      }
+
+      if (method === 'POST' && pathname === '/api/auth/register') {
+        const body = await readJson(req);
+        const username = String(body.username || '').trim().toLowerCase();
+        const password = String(body.password || '');
+        if (!/^[a-z0-9_]{3,24}$/.test(username)) return fail(res, 400, '用户名需为 3–24 位小写字母、数字或下划线');
+        if (password.length < 8) return fail(res, 400, '密码至少 8 位');
+        if (db.users.some((x) => x.username === username)) return fail(res, 409, '用户名已存在');
+        const first = db.users.length === 0;
+        const { salt, hash } = hashPassword(password);
+        const now = new Date().toISOString();
+        const user = {
+          id: `u-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
+          username, displayName: String(body.displayName || body.name || username).slice(0, 30),
+          email: String(body.email || '').slice(0, 80),
+          passwordSalt: salt, passwordHash: hash, createdAt: now,
+          byok: {
+            llm: { baseUrl: '', model: '', keyEnc: '', keyHint: '' },
+            asr: { baseUrl: '', model: '', keyEnc: '', keyHint: '' },
+          },
+          creativeMemory: {},
+        };
+        db.users.push(user);
+        if (first) assignOrphans(user.id);
+        createSession(res, user.id);
+        db.updatedAt = now;
+        saveDb();
+        return json(res, 201, { user: publicUser(user) });
+      }
+
+      if (method === 'POST' && pathname === '/api/auth/login') {
+        const body = await readJson(req);
+        const username = String(body.username || '').trim().toLowerCase();
+        const user = db.users.find((x) => x.username === username);
+        if (!user || !verifyPassword(body.password, user.passwordSalt, user.passwordHash)) return fail(res, 401, '用户名或密码错误');
+        createSession(res, user.id);
+        saveDb();
+        return json(res, 200, { user: publicUser(user) });
+      }
+
+      if (method === 'POST' && pathname === '/api/auth/logout') {
+        const token = parseCookies(req)[SESSION_COOKIE];
+        if (token) db.sessions = db.sessions.filter((s) => s.hash !== sessionHash(token));
+        clearSessionCookie(res);
+        saveDb();
+        return json(res, 200, { ok: true });
+      }
+
+      if (method === 'GET' && pathname === '/api/me/settings') {
+        const u = authUser(req);
+        if (!u) return fail(res, 401, '请先登录');
+        return json(res, 200, { settings: publicUser(u).byok });
+      }
+
+      if (method === 'PUT' && pathname === '/api/me/settings') {
+        const u = authUser(req);
+        if (!u) return fail(res, 401, '请先登录');
+        const body = await readJson(req);
+        u.byok = u.byok || {};
+        for (const key of ['llm', 'asr']) {
+          const incoming = body[key];
+          if (!incoming || typeof incoming !== 'object') continue;
+          const cur = u.byok[key] || {};
+          const next = { ...cur };
+          if (incoming.baseUrl !== undefined) {
+            const base = String(incoming.baseUrl || '').trim().slice(0, 300);
+            if (base && !/^https?:\/\//i.test(base)) return fail(res, 400, 'Base URL 需以 http:// 或 https:// 开头');
+            next.baseUrl = base;
+          }
+          if (incoming.model !== undefined) next.model = String(incoming.model || '').trim().slice(0, 120);
+          if (incoming.clearKey) { next.keyEnc = ''; next.keyHint = ''; }
+          else if (incoming.apiKey) {
+            const plain = String(incoming.apiKey).trim();
+            if (plain.length > 400) return fail(res, 400, 'API Key 过长');
+            next.keyEnc = encryptSecret(plain);
+            next.keyHint = keyHint(plain);
+          }
+          u.byok[key] = next;
+        }
+        saveDb();
+        return json(res, 200, { settings: publicUser(u).byok });
+      }
+
+      const user = authUser(req);
+      if (!user) return fail(res, 401, '请先登录');
+      if (method === 'GET' && pathname === '/api/state') return json(res, 200, state(user));
 
       if (method === 'POST' && pathname === '/api/music') {
         const body = await readJson(req, 60 * 1024 * 1024);
@@ -511,7 +663,7 @@ const server = http.createServer(async (req, res) => {
         const ext = m[1].toLowerCase().includes('wav') ? 'wav' : 'mp3';
         const buf = Buffer.from(m[2], 'base64');
         if (buf.length > 40 * 1024 * 1024) return fail(res, 400, '音乐文件请小于 40MB');
-        const dir = path.join(PUBLIC, 'media', 'music', 'uploads');
+        const dir = path.join(PUBLIC, 'media', 'music', 'uploads', user.id);
         fs.mkdirSync(dir, { recursive: true });
         const id = 'my-' + Date.now().toString(36) + '-' + crypto.randomBytes(2).toString('hex');
         const dest = path.join(dir, id + '.' + ext);
@@ -532,13 +684,13 @@ const server = http.createServer(async (req, res) => {
           }
         } catch {}
         const track = {
-          id, file: '/media/music/uploads/' + id + '.' + ext, title: name, artist: '我的音乐',
+          id, file: '/media/music/uploads/' + user.id + '/' + id + '.' + ext, title: name, artist: '我的音乐',
           mood: '自定义 / 上传', tags: ['我的音乐'], bpm: beatInfo.bpm || 0, beats: beatInfo.beats || [],
-          beatConfidence: beatInfo.confidence || 0, duration, peaks, color: '#b9a68c', uploaded: true,
+          beatConfidence: beatInfo.confidence || 0, duration, peaks, color: '#b9a68c', uploaded: true, ownerId: user.id,
         };
         db.music.push(track);
         saveDb();
-        return json(res, 201, { track, music: db.music });
+        return json(res, 201, { track, music: db.music.filter((m) => !m.ownerId || m.ownerId === user.id) });
       }
 
       if (method === 'POST' && pathname === '/api/fonts') {
@@ -550,17 +702,17 @@ const server = http.createServer(async (req, res) => {
         const ext = /\.otf$/i.test(name) ? 'otf' : 'ttf';
         const buf = Buffer.from(m[1], 'base64');
         if (buf.length > 30 * 1024 * 1024) return fail(res, 400, '字体文件请小于 30MB');
-        const dir = path.join(PUBLIC, 'media', 'fonts');
+        const dir = path.join(PUBLIC, 'media', 'fonts', user.id);
         fs.mkdirSync(dir, { recursive: true });
         const id = 'font-' + Date.now().toString(36) + '-' + crypto.randomBytes(2).toString('hex');
         const dest = path.join(dir, id + '.' + ext);
         fs.writeFileSync(dest, buf);
         const family = parseFontFamily(buf) || name.replace(/\.[^.]+$/, '');
-        const font = { id, name: family, family, file: '/media/fonts/' + id + '.' + ext, uploaded: true };
+        const font = { id, name: family, family, file: '/media/fonts/' + user.id + '/' + id + '.' + ext, uploaded: true, ownerId: user.id };
         db.fonts = db.fonts || [];
         db.fonts.push(font);
         saveDb();
-        return json(res, 201, { font, fonts: db.fonts });
+        return json(res, 201, { font, fonts: db.fonts.filter((f) => !f.ownerId || f.ownerId === user.id) });
       }
 
       if (method === 'POST' && pathname === '/api/projects') {
@@ -569,6 +721,7 @@ const server = http.createServer(async (req, res) => {
         const id = `trip-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`;
         const p = {
           id, title: String(body.title).slice(0, 40), destination: String(body.destination || '未填写').slice(0, 30),
+          ownerId: user.id,
           destinationEn: String(body.destinationEn || body.destination || '').slice(0, 30),
           countryEn: String(body.countryEn || 'CHINA').slice(0, 20),
           startDate: body.startDate, endDate: body.endDate, cover: body.cover || null,
@@ -577,9 +730,9 @@ const server = http.createServer(async (req, res) => {
           renders: [], renderJobs: [],
           settings: {
             styleId: body.styleId || 'cinematic', captionTone: 'literary',
-            audience: db.creativeMemory?.audience || 'self',
-            genre: db.creativeMemory?.genre || 'scenic',
-            mode: db.creativeMemory?.mode || 'pro',
+            audience: user.creativeMemory?.audience || 'self',
+            genre: user.creativeMemory?.genre || 'scenic',
+            mode: user.creativeMemory?.mode || 'pro',
             targetVertical: 90, targetHorizontal: 150,
           },
         };
@@ -594,7 +747,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (parts[1] === 'projects' && parts[2]) {
-        const p = findProject(parts[2]);
+        const p = findProject(parts[2], user.id);
         if (!p) return fail(res, 404, '项目不存在');
         const sub = parts[3];
 
@@ -619,6 +772,10 @@ const server = http.createServer(async (req, res) => {
           db.uploads = db.uploads.filter((u) => u.projectId !== p.id);
           fs.rmSync(path.join(DATA, 'uploads', p.id), { recursive: true, force: true });
           fs.rmSync(path.join(DATA, 'renders', p.id), { recursive: true, force: true });
+          if (p.ownerId) {
+            fs.rmSync(path.join(DATA, 'uploads', p.ownerId, p.id), { recursive: true, force: true });
+            fs.rmSync(path.join(DATA, 'renders', p.ownerId, p.id), { recursive: true, force: true });
+          }
           saveDb();
           return json(res, 200, { ok: true });
         }
@@ -642,9 +799,9 @@ const server = http.createServer(async (req, res) => {
                 styleId, tone: body.tone || p.settings.captionTone,
                 targetDuration: ratio === '9:16' ? (body.targetVertical || p.settings.targetVertical) : (body.targetHorizontal || p.settings.targetHorizontal),
                 audience: body.audience, genre: body.genre, mode: body.mode,
-                musicCatalog: db.music,
+                musicCatalog: db.music.filter((m) => !m.ownerId || m.ownerId === user.id),
               });
-              await enrichStoryWithLLM(p, plan).catch(() => plan);
+              await enrichStoryWithLLM(p, plan, llmConfigFor(user)).catch(() => plan);
               plan.quality = evaluatePlan(p, plan);
               plan.review = reviewPlan(p, plan);
               p.plans[ratio] = plan;
@@ -658,7 +815,7 @@ const server = http.createServer(async (req, res) => {
           if (body.genre) p.settings.genre = body.genre;
           if (body.mode) p.settings.mode = body.mode;
           if (body.tone) p.settings.captionTone = body.tone;
-          db.creativeMemory = {
+          user.creativeMemory = {
             audience: p.settings.audience, genre: p.settings.genre, mode: p.settings.mode,
             lastProjectId: p.id, updatedAt: new Date().toISOString(),
           };
@@ -723,7 +880,7 @@ const server = http.createServer(async (req, res) => {
           };
           next.size = ratio === '9:16' ? { width: 1080, height: 1920 } : { width: 1920, height: 1080 };
           const musicChanged = incoming.musicId && incoming.musicId !== plan.musicId;
-          const track = db.music.find((m) => m.id === next.musicId);
+          const track = db.music.find((m) => m.id === next.musicId && (!m.ownerId || m.ownerId === user.id));
           if (musicChanged && track) {
             next.bpm = Number(track.bpm) || 0;
             next.beatSync = !!next.bpm;
@@ -855,7 +1012,7 @@ const server = http.createServer(async (req, res) => {
           }
           const id = `up-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
           const upload = {
-            id, projectId: p.id, name, size, type: body.type || '', lastModified: body.lastModified || null,
+            id, projectId: p.id, ownerId: user.id, name, size, type: body.type || '', lastModified: body.lastModified || null,
             fingerprint, chunkSize: CHUNK, totalChunks: Math.max(1, Math.ceil(size / CHUNK)),
             received: [], status: 'uploading', createdAt: new Date().toISOString(),
           };
@@ -869,8 +1026,8 @@ const server = http.createServer(async (req, res) => {
       if (parts[1] === 'uploads' && parts[2]) {
         const upload = db.uploads.find((u) => u.id === parts[2]);
         if (!upload) return fail(res, 404, '上传任务不存在');
-        const p = findProject(upload.projectId);
-        if (!p) return fail(res, 404, '项目不存在');
+        const p = findProject(upload.projectId, user.id);
+        if (!p || (upload.ownerId && upload.ownerId !== user.id)) return fail(res, 404, '上传任务不存在');
 
         if (method === 'PUT' && parts[3] === 'chunk') {
           const index = Number(parts[4]);
@@ -918,7 +1075,8 @@ const server = http.createServer(async (req, res) => {
             return fail(res, 400, '上传数据不完整，请重试');
           }
           const mediaId = `m-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
-          const destDir = path.join(DATA, 'uploads', p.id);
+          const ownerSeg = p.ownerId || user.id;
+          const destDir = path.join(DATA, 'uploads', ownerSeg, p.id);
           fs.mkdirSync(destDir, { recursive: true });
           const dest = path.join(destDir, `${mediaId}.${ext}`);
           const fd = fs.openSync(dest, 'w');
@@ -938,16 +1096,16 @@ const server = http.createServer(async (req, res) => {
             return fail(res, 400, '视频无法解码或缺少有效画面');
           }
           let transcript = null;
-          if (isVideo && info.hasAudio) transcript = await transcribeMedia(dest).catch(() => null);
+          if (isVideo && info.hasAudio) transcript = await transcribeMedia(dest, 'zh-CN', asrConfigFor(user)).catch(() => null);
           const base = path.join(destDir, mediaId);
           try { await makeThumbs(dest, base, isVideo, info.duration); } catch {}
           const capturedAt = info.capturedAt || null;
           const media = {
             id: mediaId,
             type: isVideo ? 'video' : 'photo',
-            file: `/uploads/${p.id}/${mediaId}.${ext}`,
-            thumb: `/uploads/${p.id}/${mediaId}_t.jpg`,
-            preview: `/uploads/${p.id}/${mediaId}_p.jpg`,
+            file: `/uploads/${ownerSeg}/${p.id}/${mediaId}.${ext}`,
+            thumb: `/uploads/${ownerSeg}/${p.id}/${mediaId}_t.jpg`,
+            preview: `/uploads/${ownerSeg}/${p.id}/${mediaId}_p.jpg`,
             width: info.width || 1200,
             height: info.height || 800,
             bytes: fs.statSync(dest).size,
@@ -992,7 +1150,7 @@ const server = http.createServer(async (req, res) => {
       if (method === 'POST' && parts[1] === 'jobs' && parts[3] === 'retry') {
         const job = db.projects.flatMap((p) => p.renderJobs || []).find((j) => j.id === parts[2]);
         if (!job) return fail(res, 404, '任务不存在');
-        const p = findProject(job.projectId);
+        const p = findProject(job.projectId, user.id);
         if (!p) return fail(res, 404, '项目不存在');
         const plan = p.plans[job.ratio];
         if (!plan) return fail(res, 404, '方案不存在');
@@ -1002,17 +1160,48 @@ const server = http.createServer(async (req, res) => {
       return fail(res, 404, '接口不存在');
     }
 
+    if (pathname.startsWith('/share-media/')) {
+      const token = parts[1];
+      const found = findAllRenders().find(({ render }) => render.shareToken === token && render.shareEnabled);
+      if (!found) return fail(res, 404, '分享已关闭或链接无效');
+      const target = parts[2] === 'poster' ? found.render.poster : found.render.file;
+      const file = target ? (String(target).startsWith('/media/') ? safeJoin(PUBLIC, String(target)) : safeJoin(DATA, String(target))) : null;
+      if (!file) return fail(res, 404, '文件不存在');
+      return serveFile(req, res, file, null, url.searchParams.get('download') === '1');
+    }
+
     if (pathname.startsWith('/media/')) {
+      const privateMedia = pathname.startsWith('/media/music/uploads/') || pathname.startsWith('/media/fonts/') || pathname.startsWith('/media/covers/');
+      if (privateMedia) {
+        const viewer = authUser(req);
+        const allowed = !!viewer && (
+          pathname.startsWith(`/media/music/uploads/${viewer.id}/`) ||
+          pathname.startsWith(`/media/fonts/${viewer.id}/`) ||
+          (db.music || []).some((m) => m.ownerId === viewer.id && m.file === pathname) ||
+          (db.fonts || []).some((f) => f.ownerId === viewer.id && f.file === pathname) ||
+          db.projects.some((p) => p.ownerId === viewer.id && String(p.cover || '').split('?')[0] === pathname)
+        );
+        if (!allowed) return fail(res, 401, '请先登录');
+      }
       const file = safeJoin(PUBLIC, pathname);
       if (!file) return fail(res, 403, '非法路径');
       return serveFile(req, res, file);
     }
     if (pathname.startsWith('/uploads/')) {
+      const viewer = authUser(req);
+      const allowed = !!viewer && (
+        pathname.startsWith(`/uploads/${viewer.id}/`) ||
+        db.projects.some((p) => p.ownerId === viewer.id && (p.media || []).some((m) => [m.file, m.thumb, m.preview].includes(pathname)))
+      );
+      if (!allowed) return fail(res, 401, '请先登录');
       const file = safeJoin(DATA, pathname);
       if (!file) return fail(res, 403, '非法路径');
       return serveFile(req, res, file, null, url.searchParams.get('download') === '1');
     }
     if (pathname.startsWith('/renders/')) {
+      const viewer = authUser(req);
+      const allowed = !!viewer && db.projects.some((p) => p.ownerId === viewer.id && (p.renders || []).some((r) => r.file === pathname || r.poster === pathname));
+      if (!allowed) return fail(res, 401, '请先登录');
       const file = safeJoin(DATA, pathname);
       if (!file) return fail(res, 403, '非法路径');
       return serveFile(req, res, file, null, url.searchParams.get('download') === '1');

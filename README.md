@@ -223,3 +223,28 @@ npm start
 gh auth login -h github.com
 gh repo create <owner>/travel-director --public --source=. --remote=origin --push
 ```
+
+---
+
+## 用户系统与 BYOK
+
+- 打开首页先登录 / 注册；首次注册会接管本机已有的演示项目、上传素材与孤立数据，后续用户从空工作区开始。
+- 每个用户独立拥有：项目、素材、上传任务、成片、分享令牌、人工评分、音乐/字体上传、创作记忆。
+- 密码使用 scrypt 加盐哈希；登录会话保存在 HttpOnly Cookie，服务端只存 token 的 SHA-256。
+- 点击右上角头像打开「我的 AI 配置」：
+  - **故事编排 LLM**：Base URL / Model / API Key（OpenAI-compatible /chat/completions）。
+  - **现场语音 ASR**：Base URL / Model / API Key（OpenAI-compatible /audio/transcriptions）。
+- API Key 使用 AES-256-GCM 加密后保存在用户记录中，接口只返回是否已配置和末四位提示，不返回明文。
+- 加密密钥默认生成在 data/.secret.key（已加入 .gitignore）；生产部署建议通过 TD_SECRET_KEY 提供 32 字节密钥并备份。
+- 新项目/素材目录按 <userId>/<projectId> 分开；成片和上传文件需要登录且只能访问自己项目；公开分享通过随机 token 的 /s/:token 与 /share-media/:token 提供。
+- 用户未配置 BYOK 时，LLM 回退规则方案、ASR 回退 Windows 本地 SAPI；不会自动读取其他用户的配置。
+
+### 认证 API
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | /api/auth/me | 当前登录用户 / 是否首次启动 |
+| POST | /api/auth/register | 注册（首次注册接管演示数据） |
+| POST | /api/auth/login | 登录 |
+| POST | /api/auth/logout | 退出 |
+| GET/PUT | /api/me/settings | 读取/保存当前用户 BYOK 配置 |
