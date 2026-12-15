@@ -38,16 +38,23 @@ else
   fail=1
 fi
 
-# 4. 应用数据可读：/api/state 返回含 projects 的 JSON（证明 db.json 读取与种子数据初始化正常）
+# 4. 应用鉴权与数据入口：/api/auth/me 返回 bootstrap；未登录 /api/state 必须是 401
 state_file=$(mktemp)
-state_code=$(curl --noproxy '*' -sk -m 30 -o "$state_file" -w '%{http_code}' --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/state")
-if [ "$state_code" = "200" ] && grep -q '"projects"' "$state_file"; then
-  echo "   ✓ /api/state：200（projects 数据可读）"
+me_code=$(curl --noproxy '*' -sk -m 30 -o "$state_file" -w '%{http_code}' --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/auth/me")
+if [ "$me_code" = "200" ] && grep -q '"bootstrap"' "$state_file"; then
+  echo "   ✓ /api/auth/me 200（用户系统可用）"
 else
-  echo "   ✗ /api/state 断言失败：实际 $state_code（期望 200 且响应含 \"projects\"；500＝应用启动或数据初始化异常，查 deploy/server.sh logs）"
+  echo "   ✗ /api/auth/me 断言失败：实际 $me_code（期望 200 且含 bootstrap）"
   fail=1
 fi
 rm -f "$state_file"
+state_code=$(curl --noproxy '*' -sk -m 30 -o /dev/null -w '%{http_code}' --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/api/state")
+if [ "$state_code" = "401" ]; then
+  echo "   ✓ /api/state 未登录为 401（资产隔离生效）"
+else
+  echo "   ✗ /api/state 未登录断言失败：实际 $state_code（期望 401）"
+  fail=1
+fi
 
 # 5. 静态媒体可读：/media/ 走应用磁盘上的 public 资源
 media_code=$(curl --noproxy '*' -sk -m 20 -o /dev/null -w '%{http_code}' --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/media/music/music.json")
