@@ -155,7 +155,10 @@ if [ "${SKIP_BUILD:-0}" = "1" ]; then
   [ -n "$BUNDLE" ] || { echo "错误：dist/ 没有现成包；去掉 SKIP_BUILD 全新打包，或先跑 deploy/build-bundle.sh"; exit 1; }
   echo "复用现有包：$BUNDLE"
 else
-  BUNDLE=$(deploy/build-bundle.sh | tee /dev/stderr | tail -n 1)
+  BUNDLE_LOG="${TMPDIR:-/tmp}/travel-director-bundle-$$.log"
+  BUNDLE=$(deploy/build-bundle.sh 2>&1 | tee "$BUNDLE_LOG" | tail -n 1)
+  cat "$BUNDLE_LOG" >&2
+  rm -f "$BUNDLE_LOG"
   [ -n "$BUNDLE" ] || exit 1
 fi
 BASENAME=$(basename "$BUNDLE")
